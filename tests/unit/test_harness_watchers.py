@@ -39,6 +39,63 @@ def codex_user(identity):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("split_at", ["header", "final"])
+@pytest.mark.parametrize("subagent", [False, True])
+async def test_codex_partial_utf8_waits_for_complete_record(make_app, tmp_path, split_at, subagent):
+    path = tmp_path / "codex/2026/01/02/rollout-abc.jsonl"
+    path.parent.mkdir(parents=True)
+    header = {"type": "session_meta", "payload": {"id": "abc", "cwd": "/work/café"}}
+    if subagent:
+        header["payload"]["source"] = {"subagent": {"parent": "parent"}}
+    events = [
+        header,
+        codex_event("task_started"),
+        codex_user("user"),
+        codex_event("task_complete", last_agent_message="café"),
+    ]
+    lines = [json.dumps(event, ensure_ascii=False).encode() for event in events]
+    index = 0 if split_at == "header" else 3
+    line = lines[index]
+    split = line.index("é".encode()) + 1
+    prefix = b"".join(record + b"\n" for record in lines[:index])
+    path.write_bytes(prefix + line[:split])
+    options = {"connector": {"local_codex": {"start_at": "beginning"}}}
+    async with make_app("default", components=options) as app:
+        assert await watch(app, "watch_codex") == []
+        with path.open("ab") as stream:
+            stream.write(line[split:])
+        # A valid JSON value without its terminating LF is still uncommitted.
+        assert await watch(app, "watch_codex") == []
+        assert await watch(app, "watch_codex") == []
+        with path.open("ab") as stream:
+            stream.write(b"\n" + b"".join(record + b"\n" for record in lines[index + 1 :]))
+        expected = [] if subagent else [("turn", [[1, 2]])]
+        assert await watch(app, "watch_codex") == expected
+        assert await watch(app, "watch_codex") == expected
+
+
+@pytest.mark.asyncio
+async def test_codex_corrupt_utf8_does_not_queue_a_turn(make_app, tmp_path):
+    path = tmp_path / "codex/2026/01/02/rollout-abc.jsonl"
+    path.parent.mkdir(parents=True)
+    events = [
+        {"type": "session_meta", "payload": {"id": "abc"}},
+        codex_event("task_started"),
+        codex_user("user"),
+    ]
+    prefix = b"".join(json.dumps(event).encode() + b"\n" for event in events)
+    final = json.dumps(codex_event("task_complete", last_agent_message="done")).encode()
+    path.write_bytes(prefix + final.replace(b"done", b"\xffone") + b"\n")
+    options = {"connector": {"local_codex": {"start_at": "beginning"}}}
+    async with make_app("default", components=options) as app:
+        result = await app.run_job("watch_codex")
+        assert result.answer["failed_files"] == 1
+        assert not (await app.context.components["inbox"]["auto_memory"].state()).get("ready")
+        path.write_bytes(prefix + final + b"\n")
+        assert await watch(app, "watch_codex") == [("turn", [[1, 2]])]
+
+
+@pytest.mark.asyncio
 async def test_codex_user_role_excludes_only_marked_automatic_context(make_app, tmp_path):
     path = tmp_path / "codex/2026/01/02/rollout-abc.jsonl"
     options = {"connector": {"local_codex": {"start_at": "beginning"}}}
