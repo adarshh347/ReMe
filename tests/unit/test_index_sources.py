@@ -1,6 +1,7 @@
 """Maintain all four indexes against the same workspace as ordinary Shell calls."""
 
 import os
+import shutil
 import time
 from dataclasses import replace
 from unittest.mock import Mock
@@ -67,6 +68,30 @@ async def check_rebuild(app):
         await index.clear()
         await index.rebuild()
     await check_b(app)
+
+
+async def test_missing_derived_indexes_recover_from_unchanged_sources(make_app, tmp_path):
+    workspace = tmp_path / "workspace"
+    note = workspace / "project/B/SUMMARY.md"
+    note.parent.mkdir(parents=True)
+    original = b"blueberry"
+    note.write_bytes(original)
+
+    async with make_app(index_dir="state/search/indexes") as app:
+        await run(app, "reconcile_indexes")
+        await check_b(app)
+
+    # Remove only the configured derived directory while the service is stopped.
+    derived = workspace / "state/search/indexes"
+    assert derived.is_dir()
+    shutil.rmtree(derived)
+    assert note.read_bytes() == original
+
+    async with make_app(index_dir="state/search/indexes") as app:
+        assert all(not index.source_snapshot_valid for index in indexes(app))
+        await run(app, "reconcile_indexes")
+        await check_b(app)
+    assert note.read_bytes() == original
 
 
 @workspaces
