@@ -11,6 +11,7 @@ Keep recurring settings in YAML and pass one-off overrides at startup. This exam
 ## Create your own configuration
 
 Use a name such as `file_system` for a built-in preset or a path for a YAML or JSON file. Relative paths in `extends` start from the directory containing the declaring file.
+JSON files may include an initial UTF-8 byte-order mark, which is ignored when loading.
 
 Create `mailer.yaml` in the launch directory. Inherit the file service preset and specify only your changes.
 

@@ -57,7 +57,8 @@ def _read_config_file(
     environment: Mapping[str, str] | None = None,
 ) -> dict:
     """Read YAML or JSON file based on extension. Expands ${ENV_VAR}."""
-    with path.open(encoding="utf-8") as f:
+    encoding = "utf-8-sig" if path.suffix == ".json" else "utf-8"
+    with path.open(encoding=encoding) as f:
         if path.suffix == ".json":
             result = json.load(f)
         else:
