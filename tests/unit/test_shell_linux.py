@@ -29,6 +29,13 @@ async def run(fs, scope, script):
 # @ follows the benchmark convention. Each row gives the script, the Linux
 # result (Bash 5.3, coreutils 9.8). Every difference fails the test.
 CASES = [
+    ("ls @/no @/a", Outcome(2, "@/a\n", stderr=True)),
+    ("ls @/a @/no", Outcome(2, "@/a\n", stderr=True)),
+    ("ls @/no @/missing", Outcome(2, stderr=True)),
+    ("find @/no @/a", Outcome(1, "@/a\n", stderr=True)),
+    ("find @/a @/no", Outcome(1, "@/a\n", stderr=True)),
+    ("ls @/a/ @/b", Outcome(2, "@/b\n", stderr=True)),
+    ("find @/a/ @/b", Outcome(1, "@/b\n", stderr=True)),
     ("echo hi | tee @/b", Outcome(stdout="hi\n", changes={"b": "hi\n"})),
     ("echo hi | tee -a @/b", Outcome(stdout="hi\n", changes={"b": "old\nhi\n"})),
     ("echo hi | tee @/b @/out", Outcome(stdout="hi\n", changes={"b": "hi\n", "out": "hi\n"})),

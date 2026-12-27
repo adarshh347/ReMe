@@ -11,11 +11,11 @@ from ....schema.file_system import FileSystemError
 from .words import literal_glob
 
 # These commands report ordinary path errors in operand order and continue.
-PER_OPERAND = frozenset({"cat", "stat", "mkdir", "rmdir", "touch", "rm", "tee"})
+PER_OPERAND = frozenset({"cat", "stat", "mkdir", "rmdir", "touch", "rm", "tee", "ls", "find"})
 
 
-async def checked_operands(command, files, errors):
-    for path in command.operands:
+async def checked_operands(command, files, errors, operands=None):
+    for path in command.operands if operands is None else operands:
         if path.endswith("/"):
             try:
                 await check_trailing_slash(files, RemePath.parse(path), command)

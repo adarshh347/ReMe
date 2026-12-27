@@ -116,25 +116,29 @@ def _columns(info, opts):
 
 async def list_entries(command, call, stdin, emit, plan):
     files, opts = ScopedFileOps(call), command.options
-    roots = command.operands or (call.fs.default_root,)
+    roots = command.operands or (str(call.fs.default_root),)
     entries = []
     explicit = set()
-    for root in roots:
-        info = await files.stat(root, navigation="d" not in opts)
-        if info.kind == "directory" and "d" not in opts:
-            entries.extend([child async for child in files.iterdir(root, hidden="a" in opts)])
-        else:
-            entries.append(info)
-            explicit.add(info.path)
-    entries.sort(key=lambda item: item.path)
-    if "t" in opts:
-        entries.sort(key=lambda item: item.mtime_ns if item.mtime_ns is not None else float("-inf"), reverse=True)
-    mark_dirs = "p" in opts
-    for entry in entries:
-        name = str(entry.path) if entry.path in explicit else entry.path.name
-        if entry.kind == "directory" and mark_dirs and not name.endswith("/"):
-            name += "/"
-        await emit((" ".join([*_columns(entry, opts), name]) + "\n").encode())
+    with OperandErrors(call, status=2) as errors:
+        async for root in checked_operands(command, files, errors, roots):
+            try:
+                info = await files.stat(root, navigation="d" not in opts)
+                if info.kind == "directory" and "d" not in opts:
+                    entries.extend([child async for child in files.iterdir(root, hidden="a" in opts)])
+                else:
+                    entries.append(info)
+                    explicit.add(info.path)
+            except FileSystemError as exc:
+                await errors.report(exc)
+        entries.sort(key=lambda item: item.path)
+        if "t" in opts:
+            entries.sort(key=lambda item: item.mtime_ns if item.mtime_ns is not None else float("-inf"), reverse=True)
+        mark_dirs = "p" in opts
+        for entry in entries:
+            name = str(entry.path) if entry.path in explicit else entry.path.name
+            if entry.kind == "directory" and mark_dirs and not name.endswith("/"):
+                name += "/"
+            await emit((" ".join([*_columns(entry, opts), name]) + "\n").encode())
     return 0
 
 
@@ -205,20 +209,25 @@ def _matches(info, key, value, now):
 async def find(command, call, stdin, emit, plan):
     files, opts = ScopedFileOps(call), command.options
     now = time.time()
-    for root in command.operands or (call.fs.default_root,):
-        async with aclosing(files.walk(root, hidden=True, maxdepth=opts.get("maxdepth"))) as entries:
-            async for info in entries:
-                for group in opts["predicates"]:
-                    for key, value, negate in group:
-                        if key == "print0":
-                            await emit(str(info.path).encode() + b"\0")
-                            result = True
-                        else:
-                            result = _matches(info, key, value, now)
-                        if result == negate:
-                            break
-                    else:
-                        if "print0" not in opts:
-                            await emit(str(info.path).encode() + b"\n")
-                        break
+    with OperandErrors(call) as errors:
+        roots = command.operands or (str(call.fs.default_root),)
+        async for root in checked_operands(command, files, errors, roots):
+            try:
+                async with aclosing(files.walk(root, hidden=True, maxdepth=opts.get("maxdepth"))) as entries:
+                    async for info in entries:
+                        for group in opts["predicates"]:
+                            for key, value, negate in group:
+                                if key == "print0":
+                                    await emit(str(info.path).encode() + b"\0")
+                                    result = True
+                                else:
+                                    result = _matches(info, key, value, now)
+                                if result == negate:
+                                    break
+                            else:
+                                if "print0" not in opts:
+                                    await emit(str(info.path).encode() + b"\n")
+                                break
+            except FileSystemError as exc:
+                await errors.report(exc)
     return 0
